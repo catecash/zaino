@@ -168,7 +168,8 @@ pub struct ZainodConfig {
     /// When enabled, Zaino does not use a persistent on-disk finalised-state database. Finalised
     /// state reads are served from the configured validator/source instead.
     pub ephemeral_finalised_state: bool,
-    /// Network to connect to (Mainnet, PubTestnet — The Public Testnet — or Regtest;
+    /// Network to connect to (Mainnet, PubTestnet — The Public Testnet — Regtest,
+    /// or CatecashDevnet;
     /// `"Testnet"` is accepted as a legacy spelling of PubTestnet).
     pub network: Network,
     /// Prometheus metrics endpoint listen address.
@@ -572,6 +573,23 @@ fn build_common(cfg: ZainodConfig) -> CommonBackendConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn catecash_devnet_example_uses_its_own_network_and_loopback_ports() {
+        let config: super::ZainodConfig = toml::from_str(include_str!(
+            "../../../docs/example_configs/catecash-devnet.toml"
+        ))
+        .expect("Catecash devnet example parses");
+        assert_eq!(config.network, zaino_common::Network::CatecashDevnet);
+        assert_eq!(config.backend, super::BackendType::Rpc);
+        assert_eq!(
+            config.grpc_settings.listen_address.to_string(),
+            "127.0.0.1:34347"
+        );
+        assert_eq!(
+            config.validator_settings.validator_jsonrpc_listen_address,
+            "127.0.0.1:34342"
+        );
+    }
     use super::*;
     use std::{env, sync::Mutex};
     use tempfile::TempDir;

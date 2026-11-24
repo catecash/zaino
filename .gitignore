@@ -12,5 +12,12 @@ target/
 !/live-tests/chain_cache/testnet_get_subtree_roots_orchard
 .cargo
 .local/
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+*.pem
 **/proptest-regressions/**
 /result

@@ -77,6 +77,19 @@ pub(crate) fn as_u64(value: &serde_json::Value) -> Result<u64, ParseError> {
         .ok_or_else(|| ParseError::unexpected("u64", value))
 }
 
+fn as_u128_exact(value: &serde_json::Value) -> Result<u128, ParseError> {
+    match value {
+        serde_json::Value::String(decimal)
+            if !decimal.is_empty() && decimal.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            decimal
+                .parse()
+                .map_err(|e| ParseError::Amount(format!("invalid wide balance: {e}")))
+        }
+        _ => as_u64(value).map(u128::from),
+    }
+}
+
 pub(crate) fn as_u32(value: &serde_json::Value) -> Result<u32, ParseError> {
     let n = as_u64(value)?;
     u32::try_from(n).map_err(|_| ParseError::Overflow(n))
@@ -649,13 +662,12 @@ pub(crate) fn parse_address_balance(
     value: &serde_json::Value,
 ) -> Result<AddressBalance, ParseError> {
     Ok(AddressBalance {
-        balance: Zatoshis::new(as_u64(field(value, "balance")?)?)
-            .map_err(|e| ParseError::Amount(e.to_string()))?,
+        balance: as_u128_exact(field(value, "balance")?)?,
         // A lifetime receipts flow, delivered pre-summed by the validator; not
         // supply-bounded, so it lands in the flow-sum type through its
         // boundary door rather than being rejected by the amount bound.
         received: match opt_field(value, "received") {
-            Some(v) => ZatoshisFlowSum::from_summed(as_u64(v)?),
+            Some(v) => ZatoshisFlowSum::from_summed_wide(as_u128_exact(v)?),
             None => ZatoshisFlowSum::from_summed(0),
         },
     })
@@ -948,7 +960,13 @@ fn parse_value_pool(value: &serde_json::Value) -> Result<ValuePoolBalance, Parse
             .map(|v| as_str(v).map(str::to_owned))
             .transpose()?
             .unwrap_or_default(),
-        chain_value: zatoshis_field(value, "chainValueZat", "chainValue")?,
+        chain_value: match opt_field(value, "chainValueZat") {
+            Some(exact) => as_u128_exact(exact)?,
+            None => u128::from(u64::from(zec_to_zatoshis(as_f64(field(
+                value,
+                "chainValue",
+            )?)?)?)),
+        },
         monitored: opt_field(value, "monitored")
             .map(as_bool)
             .transpose()?
@@ -960,6 +978,31 @@ fn parse_value_pool(value: &serde_json::Value) -> Result<ValuePoolBalance, Parse
             .transpose()
             .map_err(|e| ParseError::Amount(e.to_string()))?,
     })
+}
+
+#[cfg(test)]
+mod catecash_wide_tests {
+    use super::*;
+
+    #[test]
+    fn exact_wide_pool_and_address_totals_parse() {
+        let above_u64 = "18446744073709551616";
+        let address = parse_address_balance(&serde_json::json!({
+            "balance": above_u64,
+            "received": above_u64,
+        }))
+        .unwrap();
+        assert_eq!(address.balance, u128::from(u64::MAX) + 1);
+        assert_eq!(u128::from(address.received), u128::from(u64::MAX) + 1);
+
+        let pool = parse_value_pool(&serde_json::json!({
+            "id": "transparent",
+            "chainValueZat": above_u64,
+            "chainValue": "184467440737.09551616",
+        }))
+        .unwrap();
+        assert_eq!(pool.chain_value, u128::from(u64::MAX) + 1);
+    }
 }
 
 /// Parse the network upgrade schedule, keyed on disk by consensus branch id.
@@ -1368,7 +1411,7 @@ mod tests {
         assert_eq!(
             info.value_pools
                 .iter()
-                .map(|pool| (pool.id.as_str(), u64::from(pool.chain_value)))
+                .map(|pool| (pool.id.as_str(), pool.chain_value))
                 .collect::<Vec<_>>(),
             vec![
                 ("transparent", 1),
@@ -1378,7 +1421,7 @@ mod tests {
                 ("ironwood", 5),
             ]
         );
-        assert_eq!(u64::from(info.chain_supply.chain_value), 1_000);
+        assert_eq!(info.chain_supply.chain_value, 1_000);
     }
 
     /// The wire reports each pool balance twice — an exact `chainValueZat` and a
@@ -1423,8 +1466,8 @@ mod tests {
             .find(|pool| pool.id == "sapling")
             .expect("sapling pool present");
         assert_eq!(
-            u64::from(sapling.chain_value),
-            SAPLING_ZAT,
+            sapling.chain_value,
+            u128::from(SAPLING_ZAT),
             "must read the exact chainValueZat, not the lossy chainValue float"
         );
     }

@@ -24,6 +24,12 @@ pub enum Network {
     PubTestnet,
     /// Regtest network (for local testing)
     Regtest,
+    /// Catecash local development network.
+    CatecashDevnet,
+    /// Catecash testnet version 1.
+    CatecashTestnet,
+    /// Catecash mainnet candidate.
+    CatecashMainnet,
 }
 
 impl fmt::Display for Network {
@@ -32,6 +38,9 @@ impl fmt::Display for Network {
             Network::Mainnet => write!(f, "Mainnet"),
             Network::PubTestnet => write!(f, "PubTestnet"),
             Network::Regtest => write!(f, "Regtest"),
+            Network::CatecashDevnet => write!(f, "CatecashDevnet"),
+            Network::CatecashTestnet => write!(f, "CatecashTestnet"),
+            Network::CatecashMainnet => write!(f, "CatecashMainnet"),
         }
     }
 }
@@ -176,13 +185,16 @@ impl Network {
     ///
     /// - Mainnet / The Public Testnet: Skip sync (false) because we don't want
     ///   to sync real chains in tests
-    /// - Regtest: Enable sync (true) because regtest is local and fast to sync
+    /// - Regtest / CatecashDevnet: Enable sync (true) because these chains are local
     pub fn wait_on_server_sync(&self) -> bool {
         match self {
             // Real networks - don't try to sync the whole chain
-            Network::Mainnet | Network::PubTestnet => false,
+            Network::Mainnet
+            | Network::PubTestnet
+            | Network::CatecashTestnet
+            | Network::CatecashMainnet => false,
             // Local network - safe and fast to sync
-            Network::Regtest => true,
+            Network::Regtest | Network::CatecashDevnet => true,
         }
     }
 }
@@ -198,6 +210,9 @@ impl From<zebra_chain::parameters::Network> for Network {
                     Network::PubTestnet
                 }
             }
+            zebra_chain::parameters::Network::CatecashDevnet => Network::CatecashDevnet,
+            zebra_chain::parameters::Network::CatecashTestnet => Network::CatecashTestnet,
+            zebra_chain::parameters::Network::CatecashMainnet => Network::CatecashMainnet,
         }
     }
 }
@@ -218,7 +233,31 @@ impl ActivationHeights {
 
 #[cfg(test)]
 mod tests {
-    use super::ActivationHeights;
+    use super::{ActivationHeights, Network};
+
+    #[test]
+    fn catecash_devnet_keeps_its_own_network_kind() {
+        let network = Network::from(zebra_chain::parameters::Network::CatecashDevnet);
+        assert_eq!(network, Network::CatecashDevnet);
+        assert_eq!(network.to_string(), "CatecashDevnet");
+        assert!(network.wait_on_server_sync());
+    }
+
+    #[test]
+    fn catecash_testnet_keeps_its_own_network_kind() {
+        let network = Network::from(zebra_chain::parameters::Network::CatecashTestnet);
+        assert_eq!(network, Network::CatecashTestnet);
+        assert_eq!(network.to_string(), "CatecashTestnet");
+        assert!(!network.wait_on_server_sync());
+    }
+
+    #[test]
+    fn catecash_mainnet_candidate_keeps_its_own_network_kind() {
+        let network = Network::from(zebra_chain::parameters::Network::CatecashMainnet);
+        assert_eq!(network, Network::CatecashMainnet);
+        assert_eq!(network.to_string(), "CatecashMainnet");
+        assert!(!network.wait_on_server_sync());
+    }
 
     #[test]
     fn activation_heights_round_trip_nu6_2() {

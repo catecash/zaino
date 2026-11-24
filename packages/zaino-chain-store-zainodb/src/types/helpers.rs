@@ -232,19 +232,19 @@ impl<'a> BlockWithMetadata<'a> {
 
     /// Builds the Orchard-shaped compact transaction shared by the Orchard and Ironwood
     /// pools from a value balance and the pool's actions.
-    fn extract_orchard_shaped_data<'t>(
+    fn extract_orchard_shaped_data<'t, A: 't>(
         value_balance: i64,
-        actions: impl Iterator<Item = &'t zebra_chain::orchard::Action>,
+        actions: impl Iterator<Item = &'t orchard::Action<A>>,
     ) -> OrchardCompactTx {
         OrchardCompactTx::new(
             (value_balance != 0).then_some(value_balance),
             actions
                 .map(|action| {
                     CompactOrchardAction::new(
-                        <[u8; 32]>::from(action.nullifier),
-                        <[u8; 32]>::from(action.cm_x),
-                        <[u8; 32]>::from(action.ephemeral_key),
-                        Self::compact_ciphertext_prefix(<[u8; 580]>::from(action.enc_ciphertext)),
+                        action.nullifier().to_bytes(),
+                        action.cmx().to_bytes(),
+                        action.encrypted_note().epk_bytes,
+                        Self::compact_ciphertext_prefix(action.encrypted_note().enc_ciphertext.0),
                     )
                 })
                 .collect(),
@@ -269,9 +269,9 @@ impl<'a> BlockWithMetadata<'a> {
             txn.sapling_outputs()
                 .map(|output| {
                     CompactSaplingOutput::new(
-                        output.cm_u.to_bytes(),
-                        <[u8; 32]>::from(output.ephemeral_key),
-                        Self::compact_ciphertext_prefix(<[u8; 580]>::from(output.enc_ciphertext)),
+                        output.cmu().to_bytes(),
+                        output.ephemeral_key().0,
+                        Self::compact_ciphertext_prefix(*output.enc_ciphertext()),
                     )
                 })
                 .collect::<Vec<_>>(),

@@ -58,18 +58,19 @@ categories = ["cryptography::cryptocurrencies"]
 [workspace.dependencies]
 
 # Librustzcash
-incrementalmerkletree = "0.8"
-sapling-crypto = "0.7"
-zcash_address = "0.13"
-zcash_keys = "0.16"
-zcash_protocol = "0.10"
-zcash_primitives = "0.30"
-zcash_transparent = "0.10"
+incrementalmerkletree = { version = "0.9", features = ["legacy-api"] }
+sapling-crypto = "0.9"
+zcash_address = "0.14.0"
+zcash_keys = "0.17.0"
+zcash_protocol = "0.11.0"
+zcash_primitives = "0.31.0"
+zcash_transparent = "0.11.0"
+orchard = "0.16.0"
 
 # Zebra
-zebra-chain = "12.0"
-zebra-state = "13.0"
-zebra-rpc = "16.0"
+zebra-chain = { path = "../catecash-zebra/zebra-chain", version = "16.0.0" }
+zebra-state = { path = "../catecash-zebra/zebra-state", version = "17.0.0" }
+zebra-rpc = { path = "../catecash-zebra/zebra-rpc", version = "20.0.0" }
 
 # Runtime
 tokio = { version = "1.38", features = ["full"] }
@@ -236,3 +237,10 @@ debug = true
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+
+[patch.crates-io]
+zcash_address = { path = "../catecash-zebra/vendor/zcash_address" }
+zcash_keys = { path = "../catecash-zebra/vendor/zcash_keys" }
+zcash_protocol = { path = "../catecash-zebra/vendor/zcash_protocol" }
+zcash_primitives = { path = "../catecash-zebra/vendor/zcash_primitives" }
+zcash_transparent = { path = "../catecash-zebra/vendor/zcash_transparent" }

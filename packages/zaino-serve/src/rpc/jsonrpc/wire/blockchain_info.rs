@@ -24,6 +24,10 @@ pub enum BlockchainInfoWireError {
     /// from the validator it indexes.
     #[error("validator reported consensus branch {0}, which this build does not recognise")]
     UnrecognisedConsensusBranch(String),
+
+    /// A reported aggregate cannot fit the validator's signed wide balance.
+    #[error("pool balance {0} exceeds the supported wide range")]
+    PoolOutOfRange(u128),
 }
 
 /// One value pool as the interface's balance type, keyed by pool name.
@@ -32,11 +36,27 @@ pub enum BlockchainInfoWireError {
 /// rejected rather than silently filed under the wrong pool.
 fn pool_balance(
     balance: &ValuePoolBalance,
+    catecash: bool,
 ) -> Result<zebra_rpc::client::GetBlockchainInfoBalance, BlockchainInfoWireError> {
     use zebra_rpc::client::GetBlockchainInfoBalance;
 
-    let value = amount::non_negative(balance.chain_value);
     let delta = balance.value_delta.map(amount::negative_allowed);
+
+    if catecash {
+        let value = i128::try_from(balance.chain_value)
+            .map_err(|_| BlockchainInfoWireError::PoolOutOfRange(balance.chain_value))?;
+        return Ok(GetBlockchainInfoBalance::new_catecash(
+            &balance.id,
+            value,
+            delta,
+        ));
+    }
+    let value = zaino_primitives::types::Zatoshis::new(
+        u64::try_from(balance.chain_value)
+            .map_err(|_| BlockchainInfoWireError::PoolOutOfRange(balance.chain_value))?,
+    )
+    .map_err(|_| BlockchainInfoWireError::PoolOutOfRange(balance.chain_value))?;
+    let value = amount::non_negative(value);
 
     Ok(match balance.id.as_str() {
         "transparent" => GetBlockchainInfoBalance::transparent(value, delta),
@@ -64,10 +84,11 @@ fn pool_balance(
 /// there is no slot for "unknown".
 fn value_pool_array(
     pools: &[ValuePoolBalance],
+    catecash: bool,
 ) -> Result<zebra_rpc::methods::BlockchainValuePoolBalances, BlockchainInfoWireError> {
     let mut slots = zebra_rpc::client::GetBlockchainInfoBalance::zero_pools();
     for pool in pools {
-        let built = pool_balance(pool)?;
+        let built = pool_balance(pool, catecash)?;
         let slot = match pool.id.as_str() {
             "transparent" => 0,
             "sprout" => 1,
@@ -117,7 +138,14 @@ pub fn from_domain(
                 .full_activation_list()
                 .into_iter()
                 .find_map(|(_height, upgrade)| {
-                    (upgrade.branch_id() == Some(branch)).then_some(upgrade)
+                    let upgrade_branch = if network.is_catecash_devnet()
+                        && upgrade == zebra_chain::parameters::NetworkUpgrade::Nu7
+                    {
+                        Some(zebra_chain::parameters::ConsensusBranchId::CATECASH_LAUNCH)
+                    } else {
+                        upgrade.branch_id()
+                    };
+                    (upgrade_branch == Some(branch)).then_some(upgrade)
                 })
                 .ok_or_else(|| {
                     BlockchainInfoWireError::UnrecognisedConsensusBranch(format!("{branch:?}"))
@@ -138,8 +166,9 @@ pub fn from_domain(
         zebra_chain::block::Height(info.blocks.into()),
         zebra_chain::block::Hash(info.best_block_hash.into()),
         zebra_chain::block::Height(info.estimated_height.into()),
-        pool_balance(&info.chain_supply)?,
-        value_pool_array(&info.value_pools)?,
+        pool_balance(&info.chain_supply, network.is_catecash_devnet())?,
+        value_pool_array(&info.value_pools, network.is_catecash_devnet())?,
+        None,
         upgrades,
         TipConsensusBranch::from_parts(
             ConsensusBranchIdHex::new(u32::from(info.consensus.chain_tip)).inner(),
@@ -170,10 +199,24 @@ mod tests {
     fn pool(id: &str, value: u64) -> ValuePoolBalance {
         ValuePoolBalance {
             id: id.to_string(),
-            chain_value: Zatoshis::new(value).unwrap(),
+            chain_value: u128::from(value),
             monitored: true,
             value_delta: None,
         }
+    }
+
+    #[test]
+    fn catecash_pool_renders_exact_decimal_strings() {
+        let pool = ValuePoolBalance {
+            id: "transparent".to_string(),
+            chain_value: u128::from(u64::MAX) + 1,
+            monitored: true,
+            value_delta: None,
+        };
+        let wire = pool_balance(&pool, true).unwrap();
+        let json = serde_json::to_value(wire).unwrap();
+        assert_eq!(json["chainValueZat"], pool.chain_value.to_string());
+        assert_eq!(json["chainValue"], "184467440737.09551616");
     }
 
     fn sample() -> BlockchainInfo {
@@ -268,6 +311,25 @@ mod tests {
             from_domain(info, &Network::new_regtest(Default::default())),
             Err(BlockchainInfoWireError::UnrecognisedConsensusBranch(_))
         ));
+    }
+
+    #[test]
+    fn catecash_launch_branch_uses_its_network_specific_id() {
+        let mut info = sample();
+        info.chain = "catecash-devnet".to_string();
+        info.upgrades.push(NetworkUpgradeInfo {
+            branch_id: u32::from(zebra_chain::parameters::ConsensusBranchId::CATECASH_LAUNCH)
+                .into(),
+            name: "NU7".to_string(),
+            activation_height: Height::try_from(1u32).unwrap(),
+            status: NetworkUpgradeStatus::Active,
+        });
+
+        let wire = from_domain(info, &Network::CatecashDevnet)
+            .expect("Catecash launch branch renders on Catecash devnet");
+        let json = serde_json::to_value(wire).unwrap();
+        assert_eq!(json["chain"], "catecash-devnet");
+        assert_eq!(json["upgrades"]["ea3beeb4"]["name"], "NU7");
     }
 
     /// `chainwork` is emitted as zero, not omitted: the interface types it as a

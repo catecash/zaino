@@ -1,15 +1,15 @@
 //! Transparent address balance.
 
-use super::{Zatoshis, ZatoshisFlowSum};
+use super::ZatoshisFlowSum;
 
 /// Balance information for a set of transparent addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddressBalance {
     /// Total value currently held, in zatoshis.
     ///
-    /// A sum of balances that coexist at one moment, so it is supply-bounded
-    /// and lands in [`Zatoshis`].
-    pub balance: Zatoshis,
+    /// An aggregate of unspent outputs. Catecash supply can exceed Zcash's
+    /// `Zatoshis` bound, so this uses a wide base-unit integer.
+    pub balance: u128,
     /// Lifetime gross receipts, in zatoshis.
     ///
     /// A flow total: every output ever paid to the addresses counts, so coins
@@ -28,7 +28,7 @@ mod tests {
     #[test]
     fn received_past_the_supply_is_representable() {
         let balance = AddressBalance {
-            balance: Zatoshis::ZERO,
+            balance: 0,
             received: ZatoshisFlowSum::from_summed(u64::MAX),
         };
 

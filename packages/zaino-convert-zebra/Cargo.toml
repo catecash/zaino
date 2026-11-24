@@ -14,6 +14,7 @@ description = "Convert zebra-chain types to zaino-primitives domain types."
 [dependencies]
 zaino-primitives.workspace = true
 zebra-chain = { workspace = true }
+orchard = { workspace = true }
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -1,0 +1,9 @@
+# Loopback-only Catecash testnet version 1 indexer rehearsal.
+backend = "fetch"
+network = "CatecashTestnet"
+
+[grpc_settings]
+listen_address = "127.0.0.1:34357"
+
+[validator_settings]
+validator_jsonrpc_listen_address = "127.0.0.1:34352"

@@ -1,0 +1,9 @@
+# Local Catecash development indexer. Run with the Catecash Zebra devnet profile.
+backend = "fetch"
+network = "CatecashDevnet"
+
+[grpc_settings]
+listen_address = "127.0.0.1:34347"
+
+[validator_settings]
+validator_jsonrpc_listen_address = "127.0.0.1:34342"

@@ -39,6 +39,11 @@ impl ZatoshisFlowSum {
         Self(u128::from(total))
     }
 
+    /// Adopt an exact wide lifetime total reported by a validator.
+    pub fn from_summed_wide(total: u128) -> Self {
+        Self(total)
+    }
+
     /// Sums amounts as a flow, or `None` if the total would exceed `u128::MAX`.
     pub fn try_accumulate(mut values: impl Iterator<Item = Zatoshis>) -> Option<Self> {
         values.try_fold(Self::ZERO, Self::checked_add)

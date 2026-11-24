@@ -82,10 +82,9 @@ pub struct ValuePoolBalance {
 
     /// Total value currently in the pool.
     ///
-    /// Zatoshis only. The wire form reports every amount twice — once as a
-    /// ZEC-denominated float and once in zatoshis — which is redundant and
-    /// invites the two to disagree; only the exact integer is kept.
-    pub chain_value: Zatoshis,
+    /// Exact base units. Catecash totals exceed the Zcash money limit, so
+    /// aggregate pool values use a wide integer.
+    pub chain_value: u128,
 
     /// Whether the validator is tracking this pool's balance.
     ///

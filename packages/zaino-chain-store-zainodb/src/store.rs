@@ -277,6 +277,9 @@ pub(super) fn network_dir(kind: NetworkKind) -> &'static str {
         NetworkKind::Mainnet => "mainnet",
         NetworkKind::Testnet => "testnet",
         NetworkKind::Regtest => "regtest",
+        NetworkKind::CatecashDevnet => "catecash-devnet",
+        NetworkKind::CatecashTestnet => "catecash-testnet",
+        NetworkKind::CatecashMainnet => "catecash-mainnet",
     }
 }
 
@@ -1003,20 +1006,20 @@ impl<T: ChainStoreSource> FinalisedState<T> {
     async fn try_find_current_db_version(cfg: &StoreSettings) -> Option<u32> {
         let db_root = cfg.store.path()?;
         let legacy_dir = match cfg.db.network().kind() {
-            NetworkKind::Mainnet => "live",
-            NetworkKind::Testnet => "test",
-            NetworkKind::Regtest => "local",
+            NetworkKind::Mainnet => Some("live"),
+            NetworkKind::Testnet => Some("test"),
+            NetworkKind::Regtest => Some("local"),
+            NetworkKind::CatecashDevnet => None,
+            NetworkKind::CatecashTestnet | NetworkKind::CatecashMainnet => None,
         };
-        let legacy_path = db_root.join(legacy_dir);
-        if legacy_path.join("data.mdb").exists() && legacy_path.join("lock.mdb").exists() {
-            return Some(0);
+        if let Some(legacy_dir) = legacy_dir {
+            let legacy_path = db_root.join(legacy_dir);
+            if legacy_path.join("data.mdb").exists() && legacy_path.join("lock.mdb").exists() {
+                return Some(0);
+            }
         }
 
-        let net_dir = match cfg.db.network().kind() {
-            NetworkKind::Mainnet => "mainnet",
-            NetworkKind::Testnet => "testnet",
-            NetworkKind::Regtest => "regtest",
-        };
+        let net_dir = network_dir(cfg.db.network().kind());
         let net_path = db_root.join(net_dir);
         if net_path.exists() && net_path.is_dir() {
             for (i, version_dir) in VERSION_DIRS.iter().enumerate() {

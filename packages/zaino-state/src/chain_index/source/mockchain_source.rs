@@ -1009,7 +1009,7 @@ impl zaino_source::OneShotGetSubtreeRoots for MockchainSource {
                 for block_index in 0..=self.active_chain_height_as_usize() {
                     let height = self.block_height_at_index(block_index);
                     for note_commitment in self.blocks[block_index].sapling_note_commitments() {
-                        tree.append(*note_commitment).map_err(|error| {
+                        tree.append(note_commitment).map_err(|error| {
                             port_fault::<zaino_source::GetSubtreeRootsError>(format!(
                                 "could not append Sapling note commitment to tree: {error}"
                             ))
@@ -1034,7 +1034,7 @@ impl zaino_source::OneShotGetSubtreeRoots for MockchainSource {
                 for block_index in 0..=self.active_chain_height_as_usize() {
                     let height = self.block_height_at_index(block_index);
                     for note_commitment in self.blocks[block_index].orchard_note_commitments() {
-                        tree.append(*note_commitment).map_err(|error| {
+                        tree.append(note_commitment).map_err(|error| {
                             port_fault::<zaino_source::GetSubtreeRootsError>(format!(
                                 "could not append Orchard note commitment to tree: {error}"
                             ))
@@ -1149,14 +1149,14 @@ impl zaino_source::OneShotGetAddressBalance for MockchainSource {
                 )
             })?;
 
-        // The unspent outputs coexist on the chain, so their total is a
-        // supply-bounded balance; a total past the supply means the UTXO set
-        // overlaps or double-counts, and is refused rather than wrapped.
-        let balance =
-            domain::Zatoshis::sum_balances(balance_values.into_iter()).ok_or_else(|| {
+        let balance = balance_values
+            .into_iter()
+            .try_fold(0u128, |sum, value| {
+                sum.checked_add(u128::from(u64::from(value)))
+            })
+            .ok_or_else(|| {
                 port_fault::<zaino_source::GetAddressBalanceError>(
-                    "unspent output values total past the money supply: \
-                     overlapping or corrupt UTXO set",
+                    "unspent output balances overflowed the wide accumulator",
                 )
             })?;
 
@@ -1340,7 +1340,8 @@ impl MockchainSource {
         network: &zebra_chain::parameters::Network,
     ) -> Option<(domain::TransparentAddress, u64)> {
         let (_, prev) = self.txid_index.get(&outpoint.hash)?;
-        let output = prev.outputs().get(outpoint.index as usize)?;
+        let outputs = prev.outputs();
+        let output = outputs.get(outpoint.index as usize)?;
         let address = output.address(network)?;
         Some((
             domain::TransparentAddress::try_new(address.to_string())

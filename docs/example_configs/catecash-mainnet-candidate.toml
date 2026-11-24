@@ -1,0 +1,10 @@
+# Local-only Catecash mainnet candidate indexer. Use with the matching Zebra candidate node.
+backend = "fetch"
+network = "CatecashMainnet"
+
+[grpc_settings]
+listen_address = "127.0.0.1:34337"
+
+[validator_settings]
+validator_jsonrpc_listen_address = "127.0.0.1:34332"
+validator_cookie_path = "/var/lib/catecash-mainnet-candidate/.cache/zebra/.cookie"

@@ -179,7 +179,6 @@ where
         get_taddress_txids(TransparentAddressBlockFilter) -> Self::GetTaddressTxidsStream as streaming,
         "Returns the total balance for a list of taddrs"
         get_taddress_balance(AddressList) -> Balance,
-
         "Returns a stream of the compact transaction representation for transactions \
         currently in the mempool. The results of this operation may be a few \
         seconds out of date. If the `exclude_txid_suffixes` list is empty, \
@@ -244,7 +243,7 @@ where
     #[doc = "Server streaming response type for the GetTaddressTxids method."]
     type GetTaddressTxidsStream = std::pin::Pin<Box<RawTransactionStream>>;
 
-    /// Returns the total balance for a list of taddrs
+    /// Returns the total balance for streamed taddrs.
     #[allow(clippy::type_complexity, clippy::type_repetition_in_bounds)]
     fn get_taddress_balance_stream<'life0, 'async_trait>(
         &'life0 self,

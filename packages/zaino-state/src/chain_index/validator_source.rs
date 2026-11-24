@@ -363,20 +363,32 @@ fn amount<C: zebra_chain::amount::Constraint>(
 /// rejected rather than silently filed under the wrong pool.
 fn pool_balance(
     balance: Option<&zaino_primitives::types::ValuePoolBalance>,
+    catecash: bool,
 ) -> Result<zebra_rpc::client::GetBlockchainInfoBalance, BlockchainSourceError> {
     use zebra_rpc::client::GetBlockchainInfoBalance;
 
     let Some(balance) = balance else {
-        return Ok(GetBlockchainInfoBalance::chain_supply(Default::default()));
+        return Ok(GetBlockchainInfoBalance::chain_supply(
+            zebra_chain::value_balance::ValueBalance::<zebra_chain::amount::NonNegative>::zero(),
+        ));
     };
-    let value = amount(
-        i64::try_from(u64::from(balance.chain_value))
-            .map_err(|_| invalid("pool balance out of range".to_string()))?,
-    )?;
     let delta = balance
         .value_delta
         .map(|d| amount(i64::from(d)))
         .transpose()?;
+    if catecash {
+        let value = i128::try_from(balance.chain_value)
+            .map_err(|_| invalid("pool balance out of range".to_string()))?;
+        return Ok(GetBlockchainInfoBalance::new_catecash(
+            &balance.id,
+            value,
+            delta,
+        ));
+    }
+    let value = amount(
+        i64::try_from(balance.chain_value)
+            .map_err(|_| invalid("pool balance out of range".to_string()))?,
+    )?;
 
     Ok(match balance.id.as_str() {
         "transparent" => GetBlockchainInfoBalance::transparent(value, delta),
@@ -404,10 +416,11 @@ fn pool_balance(
 /// there is no slot for "unknown".
 fn value_pool_array(
     pools: &[zaino_primitives::types::ValuePoolBalance],
+    catecash: bool,
 ) -> Result<zebra_rpc::methods::BlockchainValuePoolBalances, BlockchainSourceError> {
     let mut slots = zebra_rpc::client::GetBlockchainInfoBalance::zero_pools();
     for pool in pools {
-        let built = pool_balance(Some(pool))?;
+        let built = pool_balance(Some(pool), catecash)?;
         let slot = match pool.id.as_str() {
             "transparent" => 0,
             "sprout" => 1,
@@ -784,14 +797,21 @@ impl<V: ChainIndexSourcePorts> BlockchainSource for ValidatorSource<V> {
                 Some(block.header.difficulty_threshold),
                 Some(verbose.difficulty),
                 match verbose.chain_supply.as_ref() {
-                    Some(supply) => Some(pool_balance(Some(supply))?),
+                    Some(supply) => Some(pool_balance(
+                        Some(supply),
+                        self.network.is_catecash_devnet(),
+                    )?),
                     None => None,
                 },
                 if verbose.value_pools.is_empty() {
                     None
                 } else {
-                    Some(value_pool_array(&verbose.value_pools)?)
+                    Some(value_pool_array(
+                        &verbose.value_pools,
+                        self.network.is_catecash_devnet(),
+                    )?)
                 },
+                None,
                 GetBlockTrees::new(
                     u64::from(verbose.tree_sizes.sapling),
                     u64::from(verbose.tree_sizes.orchard),

@@ -21,7 +21,8 @@
 
 use tracing::info;
 use zaino_primitives::types::NetworkUpgradeInfo;
-use zaino_source::GetBlockchainInfo;
+use zaino_primitives::types::{BlockHash, Height};
+use zaino_source::{GetBlock, GetBlockchainInfo};
 
 use crate::chain_index::source::BlockchainSourceError;
 use crate::config::CommonBackendConfig;
@@ -47,7 +48,7 @@ mod zebra_bridge;
 /// without being re-detected here.
 pub(crate) async fn adopt_network(
     common: &CommonBackendConfig,
-    source: &impl GetBlockchainInfo,
+    source: &(impl GetBlockchainInfo + GetBlock),
 ) -> Result<zebra_chain::parameters::Network, BlockchainSourceError> {
     // Read the schedule through the source port: the domain `BlockchainInfo`,
     // not the validator's own response shape. This never parses the value pools
@@ -61,6 +62,40 @@ pub(crate) async fn adopt_network(
         ))
     })?;
     let upgrades = &blockchain_info.upgrades;
+
+    let catecash_network = match common.network {
+        zaino_common::Network::CatecashDevnet => {
+            Some(zebra_chain::parameters::Network::CatecashDevnet)
+        }
+        zaino_common::Network::CatecashTestnet => {
+            Some(zebra_chain::parameters::Network::CatecashTestnet)
+        }
+        zaino_common::Network::CatecashMainnet => {
+            Some(zebra_chain::parameters::Network::CatecashMainnet)
+        }
+        _ => None,
+    };
+    if let Some(expected_network) = catecash_network.as_ref() {
+        let expected_chain = expected_network.bip70_network_name();
+        if blockchain_info.chain != expected_chain {
+            return Err(BlockchainSourceError::Unrecoverable(format!(
+                "the validator at {} reports chain {}, expected {}",
+                common.validator_rpc_address, blockchain_info.chain, expected_chain
+            )));
+        }
+        let genesis = source.get_block(Height::GENESIS).await.map_err(|error| {
+            BlockchainSourceError::Unrecoverable(format!(
+                "cannot fetch the genesis block from the validator at {}: {error}",
+                common.validator_rpc_address
+            ))
+        })?;
+        if let Err(expected) = verify_catecash_genesis(expected_network, genesis.header.hash) {
+            return Err(BlockchainSourceError::Unrecoverable(format!(
+                "the validator at {} has genesis {}, expected {}",
+                common.validator_rpc_address, genesis.header.hash, expected
+            )));
+        }
+    }
 
     // Shared by the Mainnet / The Public Testnet arms: the compiled network is only
     // trusted after the validator's report agrees with it.
@@ -89,7 +124,24 @@ pub(crate) async fn adopt_network(
             info!(?heights, "Adopted activation heights from the validator");
             Ok(heights.to_regtest_network())
         }
+        zaino_common::Network::CatecashDevnet => {
+            verified(zebra_chain::parameters::Network::CatecashDevnet)
+        }
+        zaino_common::Network::CatecashTestnet => {
+            verified(zebra_chain::parameters::Network::CatecashTestnet)
+        }
+        zaino_common::Network::CatecashMainnet => {
+            verified(zebra_chain::parameters::Network::CatecashMainnet)
+        }
     }
+}
+
+fn verify_catecash_genesis(
+    network: &zebra_chain::parameters::Network,
+    actual: BlockHash,
+) -> Result<(), BlockHash> {
+    let expected = BlockHash::from(network.genesis_hash().0);
+    (actual == expected).then_some(()).ok_or(expected)
 }
 
 /// Checks every `(upgrade, height)` the validator reports against `network`'s
@@ -350,5 +402,61 @@ mod verify_reported_upgrades {
 
         super::verify_reported_upgrades(&zebra_chain::parameters::Network::Mainnet, &upgrades)
             .expect("an unknown branch id must be skipped, not rejected");
+    }
+}
+
+#[cfg(test)]
+mod catecash_genesis_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_the_catecash_genesis() {
+        let hash = BlockHash::from(
+            zebra_chain::parameters::Network::CatecashDevnet
+                .genesis_hash()
+                .0,
+        );
+        assert_eq!(
+            verify_catecash_genesis(&zebra_chain::parameters::Network::CatecashDevnet, hash),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn rejects_the_zcash_genesis() {
+        let hash = BlockHash::from(zebra_chain::parameters::Network::Mainnet.genesis_hash().0);
+        assert!(
+            verify_catecash_genesis(&zebra_chain::parameters::Network::CatecashDevnet, hash)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn testnet_genesis_rejects_devnet() {
+        let devnet_hash = BlockHash::from(
+            zebra_chain::parameters::Network::CatecashDevnet
+                .genesis_hash()
+                .0,
+        );
+        assert!(verify_catecash_genesis(
+            &zebra_chain::parameters::Network::CatecashTestnet,
+            devnet_hash
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn mainnet_candidate_genesis_rejects_zcash_and_testnet() {
+        let mainnet = zebra_chain::parameters::Network::CatecashMainnet;
+        let candidate_hash = BlockHash::from(mainnet.genesis_hash().0);
+        assert_eq!(verify_catecash_genesis(&mainnet, candidate_hash), Ok(()));
+
+        for wrong in [
+            zebra_chain::parameters::Network::Mainnet,
+            zebra_chain::parameters::Network::CatecashTestnet,
+        ] {
+            let hash = BlockHash::from(wrong.genesis_hash().0);
+            assert!(verify_catecash_genesis(&mainnet, hash).is_err());
+        }
     }
 }

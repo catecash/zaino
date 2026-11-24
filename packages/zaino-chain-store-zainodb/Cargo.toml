@@ -56,6 +56,7 @@ blake2 = { workspace = true }
 # implementation rather than a second copy of it. Retired as the persisted
 # types move onto `zaino-primitives`.
 zebra-chain = { workspace = true }
+orchard = { workspace = true }
 
 # TEMPORARY. The persisted types still carry `to_compact_block` and friends,
 # which build proto messages — a serving concern that has no business in a

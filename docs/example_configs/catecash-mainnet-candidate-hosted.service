@@ -1,0 +1,22 @@
+[Unit]
+Description=Catecash private mainnet candidate light wallet gateway
+After=network-online.target catecash-mainnet-candidate.service
+Wants=network-online.target
+Requires=catecash-mainnet-candidate.service
+
+[Service]
+Type=simple
+User=catecash
+Group=catecash
+WorkingDirectory=/var/lib/catecash-mainnet-candidate
+ExecStart=/usr/local/bin/zainod start -c /etc/catecash/zaino-mainnet-candidate.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/catecash-mainnet-candidate
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

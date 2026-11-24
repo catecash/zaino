@@ -1,0 +1,14 @@
+backend = "fetch"
+network = "CatecashDevnet"
+ephemeral_finalised_state = true
+
+[grpc_settings]
+listen_address = "0.0.0.0:443"
+
+[grpc_settings.tls]
+cert_path = "/etc/catecash/tls/fullchain.pem"
+key_path = "/etc/catecash/tls/privkey.pem"
+
+[validator_settings]
+validator_jsonrpc_listen_address = "127.0.0.1:34342"
+validator_cookie_path = "/var/lib/catecash/rpc/.cookie"

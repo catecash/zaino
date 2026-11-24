@@ -36,10 +36,13 @@ pub struct UnrenderableReceivedTotal(u128);
 /// Renders the domain type as the `getaddressbalance` response.
 pub fn address_balance_from_domain(
     balance: DomainAddressBalance,
+    catecash: bool,
 ) -> Result<AddressBalance, UnrenderableReceivedTotal> {
     let received = u128::from(balance.received);
-    let received = u64::try_from(received).map_err(|_| UnrenderableReceivedTotal(received))?;
-    Ok(AddressBalance::new(u64::from(balance.balance), received))
+    Ok(AddressBalance::new(
+        zebra_rpc::methods::RpcAddressAmount::from_total(balance.balance, catecash),
+        zebra_rpc::methods::RpcAddressAmount::from_total(received, catecash),
+    ))
 }
 
 /// Renders the domain UTXOs as the `getaddressutxos` response.
@@ -100,10 +103,13 @@ mod tests {
     #[test]
     fn balance_is_reported_in_zatoshis() {
         let json = serde_json::to_value(
-            address_balance_from_domain(DomainAddressBalance {
-                balance: Zatoshis::new(150_000_000).unwrap(),
-                received: ZatoshisFlowSum::from_summed(200_000_000),
-            })
+            address_balance_from_domain(
+                DomainAddressBalance {
+                    balance: 150_000_000,
+                    received: ZatoshisFlowSum::from_summed(200_000_000),
+                },
+                false,
+            )
             .expect("a u64-summed received total renders"),
         )
         .unwrap();
@@ -117,15 +123,34 @@ mod tests {
     #[test]
     fn a_received_total_past_the_supply_renders() {
         let json = serde_json::to_value(
-            address_balance_from_domain(DomainAddressBalance {
-                balance: Zatoshis::ZERO,
-                received: ZatoshisFlowSum::from_summed(u64::MAX),
-            })
+            address_balance_from_domain(
+                DomainAddressBalance {
+                    balance: 0,
+                    received: ZatoshisFlowSum::from_summed(u64::MAX),
+                },
+                false,
+            )
             .expect("any u64-summed received total renders"),
         )
         .unwrap();
 
         assert_eq!(json["received"], u64::MAX);
+    }
+
+    #[test]
+    fn catecash_wide_totals_render_as_exact_strings() {
+        let total = u128::from(u64::MAX) + 1;
+        let wire = address_balance_from_domain(
+            DomainAddressBalance {
+                balance: total,
+                received: ZatoshisFlowSum::from_summed_wide(total),
+            },
+            true,
+        )
+        .unwrap();
+        let json = serde_json::to_value(wire).unwrap();
+        assert_eq!(json["balance"], total.to_string());
+        assert_eq!(json["received"], total.to_string());
     }
 
     #[test]

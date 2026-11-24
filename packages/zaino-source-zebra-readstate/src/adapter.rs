@@ -431,13 +431,12 @@ impl zaino_source::OneShotGetAddressBalance for ZebraReadStateAdapter {
         match read(&self.state, ReadRequest::AddressBalance(valid)).await? {
             ReadResponse::AddressBalance { balance, received } => {
                 Ok(zaino_primitives::types::AddressBalance {
-                    balance: zaino_primitives::types::Zatoshis::new(balance.into())
-                        .map_err(ReadStateError::invalid_data)?,
+                    balance: balance.try_into().map_err(ReadStateError::invalid_data)?,
                     // A lifetime receipts flow, delivered pre-summed by the
                     // state service; not supply-bounded, so it lands in the
                     // flow-sum type through its boundary door rather than
                     // being rejected by the amount bound.
-                    received: zaino_primitives::types::ZatoshisFlowSum::from_summed(received),
+                    received: zaino_primitives::types::ZatoshisFlowSum::from_summed_wide(received),
                 })
             }
             _ => Err(unexpected_response("AddressBalance").into()),
@@ -489,7 +488,15 @@ impl zaino_source::OneShotGetAddressUtxos for ZebraReadStateAdapter {
 
         let valid = parse_addresses(addresses)?;
 
-        let response = read(&self.state, ReadRequest::UtxosByAddresses(valid)).await?;
+        let response = read(
+            &self.state,
+            ReadRequest::UtxosByAddresses {
+                addresses: valid,
+                height_range: zebra_chain::block::Height(0)..=zebra_chain::block::Height(u32::MAX),
+                max_entries: None,
+            },
+        )
+        .await?;
         let utxos = match response {
             ReadResponse::AddressUtxos(utxos) => utxos,
             _ => return Err(unexpected_response("UtxosByAddresses").into()),
@@ -570,6 +577,7 @@ impl zaino_source::OneShotGetAddressTxids for ZebraReadStateAdapter {
             addresses: parse_addresses(addresses)?,
             height_range: zebra_chain::block::Height(u32::from(start))
                 ..=zebra_chain::block::Height(u32::from(end)),
+            max_entries: None,
         };
 
         let hashes = match read(&self.state, request).await? {
@@ -636,6 +644,7 @@ impl zaino_source::OneShotGetAddressDeltas for ZebraReadStateAdapter {
             addresses: parse_addresses(addresses.clone())?,
             height_range: zebra_chain::block::Height(u32::from(start))
                 ..=zebra_chain::block::Height(u32::from(end)),
+            max_entries: None,
         };
 
         let located = match read(&self.state, request).await? {
@@ -1090,7 +1099,12 @@ impl zaino_source::OneShotGetBlockchainInfo for ZebraReadStateAdapter {
             .full_activation_list()
             .into_iter()
             .filter_map(|(activation_height, upgrade)| {
-                let branch_id = upgrade.branch_id()?;
+                let branch_id =
+                    if self.network.is_catecash_devnet() && upgrade == NetworkUpgrade::Nu7 {
+                        zebra_chain::parameters::ConsensusBranchId::CATECASH_LAUNCH
+                    } else {
+                        upgrade.branch_id()?
+                    };
                 let status = if height >= activation_height {
                     NetworkUpgradeStatus::Active
                 } else {
@@ -1112,8 +1126,7 @@ impl zaino_source::OneShotGetBlockchainInfo for ZebraReadStateAdapter {
         let next_height = (height + 1)
             .ok_or_else(|| ReadStateError::off_contract("chain tip is at the maximum height"))?;
         let branch_at = |h| {
-            NetworkUpgrade::current(&self.network, h)
-                .branch_id()
+            zebra_chain::parameters::ConsensusBranchId::current(&self.network, h)
                 .map(|id| ConsensusBranchId::new(u32::from(id)))
                 .unwrap_or(ConsensusBranchId::new(0))
         };
@@ -1127,20 +1140,19 @@ impl zaino_source::OneShotGetBlockchainInfo for ZebraReadStateAdapter {
         .map_err(ReadStateError::unreachable)?;
 
         let to_zatoshis =
-            |amount: zebra_chain::amount::Amount<zebra_chain::amount::NonNegative>| {
-                Zatoshis::new(amount.into()).map_err(ReadStateError::invalid_data)
-            };
+            |amount: i128| u128::try_from(amount).map_err(ReadStateError::invalid_data);
 
         // Every pool the interface has a slot for, in its order. Omitting one
         // reports it as zero, which is indistinguishable from an empty pool —
         // that is how ironwood read as empty across NU6.3 activation.
+        let balances = balance.pools();
         let pools = [
-            ("transparent", balance.transparent_amount()),
-            ("sprout", balance.sprout_amount()),
-            ("sapling", balance.sapling_amount()),
-            ("orchard", balance.orchard_amount()),
-            ("lockbox", balance.deferred_amount()),
-            ("ironwood", balance.ironwood_amount()),
+            ("transparent", balances[0]),
+            ("sprout", balances[1]),
+            ("sapling", balances[2]),
+            ("orchard", balances[3]),
+            ("lockbox", balances[4]),
+            ("ironwood", balances[5]),
         ];
         let value_pools = pools
             .iter()
@@ -1148,7 +1160,7 @@ impl zaino_source::OneShotGetBlockchainInfo for ZebraReadStateAdapter {
                 Ok(ValuePoolBalance {
                     id: (*id).to_string(),
                     chain_value: to_zatoshis(*amount)?,
-                    monitored: amount.zatoshis() != 0,
+                    monitored: *amount != 0,
                     value_delta: None,
                 })
             })
@@ -1156,17 +1168,11 @@ impl zaino_source::OneShotGetBlockchainInfo for ZebraReadStateAdapter {
 
         // `chainSupply` is the sum over those pools, carried unnamed — a total,
         // not a pool. It is not the transparent balance.
-        let supply = pools
-            .iter()
-            .try_fold(
-                zebra_chain::amount::Amount::<zebra_chain::amount::NonNegative>::zero(),
-                |acc, (_, amount)| acc + *amount,
-            )
-            .map_err(ReadStateError::invalid_data)?;
+        let supply: i128 = pools.iter().map(|(_, amount)| amount).sum();
         let chain_supply = ValuePoolBalance {
             id: String::new(),
             chain_value: to_zatoshis(supply)?,
-            monitored: supply.zatoshis() != 0,
+            monitored: supply != 0,
             value_delta: None,
         };
 
@@ -1424,15 +1430,13 @@ impl zaino_source::OneShotGetBlockDeltas for ZebraReadStateAdapter {
                             outpoint.hash
                         ))
                     })?;
-                let output = previous
-                    .outputs()
-                    .get(outpoint.index as usize)
-                    .ok_or_else(|| {
-                        ReadStateError::off_contract(format!(
-                            "getblockdeltas: prevout index {} out of range for {}",
-                            outpoint.index, outpoint.hash
-                        ))
-                    })?;
+                let outputs = previous.outputs();
+                let output = outputs.get(outpoint.index as usize).ok_or_else(|| {
+                    ReadStateError::off_contract(format!(
+                        "getblockdeltas: prevout index {} out of range for {}",
+                        outpoint.index, outpoint.hash
+                    ))
+                })?;
 
                 let Some(address) = output.address(&self.network) else {
                     continue;

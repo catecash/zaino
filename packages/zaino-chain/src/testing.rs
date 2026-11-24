@@ -1533,7 +1533,7 @@ impl OneShotGetAddressBalance for FakeSource {
     ) -> Result<AddressBalance, QueryError<GetAddressBalanceError>> {
         self.address_request(GetAddressBalanceError::InvalidAddress)?;
         Ok(AddressBalance {
-            balance: zaino_primitives::types::Zatoshis::ZERO,
+            balance: 0,
             received: zaino_primitives::types::ZatoshisFlowSum::from_summed(0),
         })
     }

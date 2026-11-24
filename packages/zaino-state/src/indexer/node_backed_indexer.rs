@@ -29,7 +29,7 @@ use zaino_proto::proto::{
         AddressList, Balance, BlockId, BlockRange, Duration, GetAddressUtxosArg,
         GetAddressUtxosReply, GetAddressUtxosReplyList, GetMempoolTxRequest, LightdInfo,
         PingResponse, RawTransaction, SendResponse, TransparentAddressBlockFilter, TreeState,
-        TxFilter,
+        TxFilter, WideBalance,
     },
     utils::{
         blockid_to_hashorheight, compact_block_to_nullifiers, PoolTypeFilter,
@@ -268,8 +268,88 @@ impl<
     }
 }
 
-/// A `getrawtransaction` txid, rejected as the legacy RPC rejects it.
+/// Catecash balances always use the two-part 128-bit gRPC field.
+fn uses_catecash_wide_balance(network: zaino_common::Network) -> bool {
+    matches!(
+        network,
+        zaino_common::Network::CatecashDevnet
+            | zaino_common::Network::CatecashTestnet
+            | zaino_common::Network::CatecashMainnet
+    )
+}
+
 #[allow(deprecated)]
+fn encode_wide_balance(
+    total: u128,
+    catecash: bool,
+) -> Result<Balance, NodeBackedIndexerServiceError> {
+    let zcash_value = if catecash {
+        0
+    } else {
+        i64::try_from(total).map_err(|_| {
+            NodeBackedIndexerServiceError::TonicStatusError(tonic::Status::out_of_range(
+                "address balance exceeds the Zcash wire range",
+            ))
+        })?
+    };
+    Ok(Balance {
+        value_zat: zcash_value,
+        value_zat_wide: catecash.then_some(WideBalance {
+            low: total as u64,
+            high: (total >> 64) as u64,
+        }),
+    })
+}
+
+#[cfg(test)]
+mod wide_balance_tests {
+    use super::*;
+    use prost::Message;
+
+    #[test]
+    fn all_catecash_networks_use_wide_balances() {
+        for network in [
+            zaino_common::Network::CatecashDevnet,
+            zaino_common::Network::CatecashTestnet,
+            zaino_common::Network::CatecashMainnet,
+        ] {
+            assert!(uses_catecash_wide_balance(network));
+        }
+        for network in [
+            zaino_common::Network::Mainnet,
+            zaino_common::Network::PubTestnet,
+            zaino_common::Network::Regtest,
+        ] {
+            assert!(!uses_catecash_wide_balance(network));
+        }
+    }
+
+    #[test]
+    fn catecash_balance_round_trips_all_128_bits() {
+        let zero = encode_wide_balance(0, true).unwrap();
+        assert_eq!(zero.value_zat_wide.unwrap().low, 0);
+        let zcash = encode_wide_balance(7, false).unwrap();
+        assert_eq!(zcash.value_zat, 7);
+        assert!(zcash.value_zat_wide.is_none());
+        assert_eq!(encode_wide_balance(7, true).unwrap().value_zat, 0);
+        let total = (i64::MAX as u128) + 1;
+        assert!(encode_wide_balance(total, false).is_err());
+        let result = encode_wide_balance(total, true).unwrap();
+        let result = Balance::decode(result.encode_to_vec().as_slice()).unwrap();
+        let wide = result.value_zat_wide.unwrap();
+        assert_eq!(result.value_zat, 0);
+        assert_eq!((u128::from(wide.high) << 64) | u128::from(wide.low), total);
+        let largest = encode_wide_balance(u128::MAX, true)
+            .unwrap()
+            .value_zat_wide
+            .unwrap();
+        assert_eq!(
+            (u128::from(largest.high) << 64) | u128::from(largest.low),
+            u128::MAX
+        );
+    }
+}
+
 fn parse_txid(txid_hex: &str) -> Result<types::TransactionHash, NodeBackedIndexerServiceError> {
     types::TransactionHash::from_hex(txid_hex).map_err(|error| {
         NodeBackedIndexerServiceError::RpcError(crate::error::LegacyRpcError::new(
@@ -1345,17 +1425,10 @@ impl<
     async fn get_taddress_balance(&self, request: AddressList) -> Result<Balance, Self::Error> {
         let taddrs = GetAddressBalanceRequest::new(request.addresses);
         let balance = self.z_get_address_balance(taddrs).await?;
-        let checked_balance: i64 = match i64::try_from(u64::from(balance.balance)) {
-            Ok(balance) => balance,
-            Err(_) => {
-                return Err(NodeBackedIndexerServiceError::TonicStatusError(
-                    tonic::Status::unknown("Error: Error converting balance from u64 to i64."),
-                ));
-            }
-        };
-        Ok(Balance {
-            value_zat: checked_balance,
-        })
+        encode_wide_balance(
+            balance.balance,
+            uses_catecash_wide_balance(self.config.network),
+        )
     }
 
     /// Returns the total balance for a list of taddrs
@@ -1368,9 +1441,8 @@ impl<
         let total_balance = timeout(
             time::Duration::from_secs(u64::from(self.config.service.timeout) * 4),
             async {
-                // A running total past the money supply means the addresses
-                // overlap or the source double-counts, and is refused.
-                let mut total_balance = zaino_primitives::types::Zatoshis::ZERO;
+                // Sum exactly before checking the compact-block wire's signed range.
+                let mut total_balance = 0u128;
                 while let Some(address) = request.next().await {
                     let address = address.map_err(|e| {
                         tonic::Status::unknown(format!("Failed to read from stream: {e}"))
@@ -1382,12 +1454,11 @@ impl<
                     total_balance =
                         total_balance.checked_add(balance.balance).ok_or_else(|| {
                             tonic::Status::data_loss(
-                                "Error: address balances total past the money supply; the \
-                                     requested addresses overlap or the source data is corrupt.",
+                                "address balances overflowed the wide accumulator",
                             )
                         })?;
                 }
-                Ok(u64::from(total_balance))
+                Ok(total_balance)
             },
         )
         .await
@@ -1398,13 +1469,10 @@ impl<
         })
         .map_err(status)?;
 
-        Ok(Balance {
-            value_zat: i64::try_from(total_balance).map_err(|_| {
-                status(tonic::Status::unknown(
-                    "Error: Error converting balance from u64 to i64.",
-                ))
-            })?,
-        })
+        encode_wide_balance(
+            total_balance,
+            uses_catecash_wide_balance(self.config.network),
+        )
     }
 
     /// Returns a stream of the compact transaction representation for transactions

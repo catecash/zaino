@@ -185,16 +185,16 @@ fn sapling_from_zebra(
         spends: tx
             .sapling_nullifiers()
             .map(|nf| SaplingSpend {
-                nullifier: Nullifier::from(<[u8; 32]>::from(*nf)),
+                nullifier: Nullifier::from(<[u8; 32]>::from(nf)),
             })
             .collect(),
         outputs: tx
             .sapling_outputs()
             .map(|out| {
-                let epk_bytes: [u8; 32] = (&out.ephemeral_key).into();
-                let enc_bytes: [u8; 580] = out.enc_ciphertext.into();
+                let epk_bytes = out.ephemeral_key().0;
+                let enc_bytes = *out.enc_ciphertext();
                 Ok(SaplingOutput {
-                    cmu: NoteCommitment::from(out.cm_u.to_bytes()),
+                    cmu: NoteCommitment::from(out.cmu().to_bytes()),
                     ephemeral_key: EphemeralKey::from(epk_bytes),
                     enc_ciphertext: compact_prefix(&enc_bytes)?,
                 })
@@ -231,19 +231,19 @@ fn ironwood_from_zebra(
 /// `zebra_chain::orchard::Action` type, so the two differ only in which
 /// accessors the caller reads them from. Keeping one conversion means a fix to
 /// action handling cannot reach one pool and miss the other.
-fn orchard_shaped_from_zebra<'a>(
-    actions: impl Iterator<Item = &'a zebra_chain::orchard::Action>,
+fn orchard_shaped_from_zebra<'a, A: 'a>(
+    actions: impl Iterator<Item = &'a orchard::Action<A>>,
     value_balance: i64,
 ) -> Result<OrchardData, ConvertError> {
     Ok(OrchardData {
         actions: actions
             .map(|act| {
-                let nf_bytes: [u8; 32] = act.nullifier.into();
-                let epk_bytes: [u8; 32] = (&act.ephemeral_key).into();
-                let enc_bytes: [u8; 580] = act.enc_ciphertext.into();
+                let nf_bytes = act.nullifier().to_bytes();
+                let epk_bytes = act.encrypted_note().epk_bytes;
+                let enc_bytes = act.encrypted_note().enc_ciphertext.0;
                 Ok(OrchardAction {
                     nullifier: Nullifier::from(nf_bytes),
-                    cmx: NoteCommitment::from(<[u8; 32]>::from(act.cm_x)),
+                    cmx: NoteCommitment::from(act.cmx().to_bytes()),
                     ephemeral_key: EphemeralKey::from(epk_bytes),
                     enc_ciphertext: compact_prefix(&enc_bytes)?,
                 })
@@ -263,7 +263,7 @@ mod tests {
     /// inside it — otherwise one pool's balance would be reported for both.
     #[test]
     fn shared_conversion_reports_the_balance_it_was_given() {
-        let empty: [&zebra_chain::orchard::Action; 0] = [];
+        let empty: [&orchard::Action<()>; 0] = [];
 
         let pool = orchard_shaped_from_zebra(empty.into_iter(), -42).expect("a valid balance");
 

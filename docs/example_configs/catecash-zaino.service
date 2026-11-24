@@ -1,0 +1,20 @@
+[Unit]
+Description=Catecash devnet light wallet indexer
+After=network-online.target catecash-devnet.service
+Wants=network-online.target
+Requires=catecash-devnet.service
+PartOf=catecash-devnet.service
+
+[Service]
+Type=simple
+User=catecash
+Group=catecash
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+WorkingDirectory=/opt/catecash/zaino
+ExecStart=/opt/catecash/zaino/target/release/zainod start -c /etc/catecash/zaino.toml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target catecash-devnet.service

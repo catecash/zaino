@@ -110,6 +110,8 @@ mod tests {
     const TEST: Net = Net(NetworkType::Test);
     const REGTEST: Net = Net(NetworkType::Regtest);
     const MAIN: Net = Net(NetworkType::Main);
+    const CATECASH_DEVNET: Net = Net(NetworkType::CatecashDevnet);
+    const CATECASH_MAINNET: Net = Net(NetworkType::CatecashMainnet);
 
     // Canonical source: zaino-serve wire::address::tests::served_vectors
     // Tracked for DRY consolidation: https://github.com/zingolabs/zaino/issues/988
@@ -146,6 +148,51 @@ mod tests {
             z_validate_address(TESTNET_P2PKH.into(), &MAIN),
             ZValidatedAddress::Invalid
         );
+    }
+
+    #[test]
+    fn catecash_transparent_address_stays_on_catecash_devnet() {
+        use zcash_address::ToAddress;
+
+        let address = zcash_address::ZcashAddress::from_transparent_p2pkh(
+            NetworkType::CatecashDevnet,
+            [0x42; 20],
+        )
+        .encode();
+
+        assert_eq!(
+            validate_address(address.clone(), &CATECASH_DEVNET),
+            ValidatedAddress::Transparent {
+                is_script: false,
+                address: address.clone(),
+            }
+        );
+        assert_eq!(validate_address(address, &MAIN), ValidatedAddress::Invalid);
+    }
+
+    #[test]
+    fn catecash_mainnet_candidate_address_rejects_other_networks() {
+        use zcash_address::ToAddress;
+
+        let address = zcash_address::ZcashAddress::from_transparent_p2pkh(
+            NetworkType::CatecashMainnet,
+            [0x42; 20],
+        )
+        .encode();
+
+        assert_eq!(address, "CaGoTLXeYqiyzhQVT2kgy1TwpTqP2okCHZX");
+        assert_eq!(
+            validate_address(address.clone(), &CATECASH_MAINNET),
+            ValidatedAddress::Transparent {
+                is_script: false,
+                address: address.clone(),
+            }
+        );
+        assert_eq!(
+            validate_address(address.clone(), &CATECASH_DEVNET),
+            ValidatedAddress::Invalid
+        );
+        assert_eq!(validate_address(address, &MAIN), ValidatedAddress::Invalid);
     }
 
     #[test]

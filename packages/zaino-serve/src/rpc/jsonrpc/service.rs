@@ -766,8 +766,14 @@ impl<Indexer: ZcashIndexer + LightWalletIndexer> ZcashIndexerRpcServer for JsonR
             .await
             .map_err(invalid_params_error_object)
             .and_then(|balance| {
-                crate::rpc::jsonrpc::wire::address_queries::address_balance_from_domain(balance)
-                    .map_err(invalid_params_error_object)
+                crate::rpc::jsonrpc::wire::address_queries::address_balance_from_domain(
+                    balance,
+                    self.service_subscriber
+                        .inner_ref()
+                        .network()
+                        .is_catecash_devnet(),
+                )
+                .map_err(invalid_params_error_object)
             })
     }
 
