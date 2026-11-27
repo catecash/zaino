@@ -11,6 +11,15 @@ result-*
 # context rotates the content-addressed image tag on every `direnv reload`.
 .direnv/
 .envrc
+.env
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/secrets/
+**/private/
 
 # VCS / CI
 .git/
