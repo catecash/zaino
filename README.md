@@ -1,5 +1,7 @@
 # Zaino
 
+[Get started with Codex](CODEX.md): installation, credentials, launch, and monitoring.
+
 Zaino is an indexer for the Zcash blockchain implemented in Rust.
 
 Zaino provides all necessary functionality for "light" clients (wallets and other applications that don't rely on the complete history of blockchain) and "full" clients / wallets and block explorers providing access to both the finalized chain and the non-finalized best chain and mempool held by a Zebra full validator.
